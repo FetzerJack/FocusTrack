@@ -21,6 +21,11 @@ final class StatusItemController: NSObject {
     private var trustObserver: NSObjectProtocol?
     private var sessionObserver: NSObjectProtocol?
     private var outsideClickMonitor: Any?
+    /// Action to fire AFTER the popover finishes closing. Required because
+    /// macOS restores focus to the previously-key window when the popover
+    /// retires — kicking off a window open mid-close loses that fight and
+    /// the new window never becomes key.
+    private var pendingAction: (() -> Void)?
     private let logger = Logger(subsystem: "com.fetzerdigital.FocusTrack", category: "statusitem")
 
     init(
@@ -97,17 +102,16 @@ final class StatusItemController: NSObject {
     private func configurePopover() {
         let view = PopoverContentView(
             viewModel: popoverViewModel,
-            onOpenMainWindow: { [weak self] in
-                self?.popover.performClose(nil)
-                self?.onOpenMainWindow()
-            },
-            onOpenSettings: { [weak self] in
-                self?.popover.performClose(nil)
-                self?.onOpenSettings()
-            }
+            onOpenMainWindow: { [weak self] in self?.queueAndClose(action: self?.onOpenMainWindow) },
+            onOpenSettings: { [weak self] in self?.queueAndClose(action: self?.onOpenSettings) }
         )
         popover.contentViewController = NSHostingController(rootView: view)
         popover.delegate = self
+    }
+
+    private func queueAndClose(action: (() -> Void)?) {
+        pendingAction = action
+        popover.performClose(nil)
     }
 
     // MARK: - Click handling
@@ -210,6 +214,11 @@ extension StatusItemController: NSPopoverDelegate {
         Task { @MainActor in
             self.popoverViewModel.stopObserving()
             self.stopOutsideClickMonitor()
+            // Run any deferred action only after the popover has retired
+            // and macOS has settled focus.
+            let action = self.pendingAction
+            self.pendingAction = nil
+            action?()
         }
     }
 

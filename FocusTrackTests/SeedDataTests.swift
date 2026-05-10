@@ -19,7 +19,7 @@ final class SeedDataTests: XCTestCase {
         try super.tearDownWithError()
     }
 
-    func testSeedingProducesOneSettingsRowAndFiveBuiltinRules() throws {
+    func testSeedingProducesOneSettingsRowAndAllBuiltinRules() throws {
         let manager = try DatabaseManager(databaseURL: dbURL)
 
         try manager.dbQueue.read { db in
@@ -30,8 +30,8 @@ final class SeedDataTests: XCTestCase {
                 db,
                 sql: "SELECT COUNT(*) FROM parse_rules WHERE is_builtin = 1"
             ) ?? -1
-            XCTAssertEqual(builtinCount, BuiltinRules.all.count)
-            XCTAssertEqual(builtinCount, 5)
+            XCTAssertEqual(builtinCount, BuiltinRules.all.count,
+                           "every shipped builtin rule should land in the DB on first launch")
         }
     }
 

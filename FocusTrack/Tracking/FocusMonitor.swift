@@ -15,6 +15,7 @@ final class FocusMonitor {
     private let trackedApps: TrackedAppLookup
     private let settings: AppSettingsLookup
     private let onFocusChange: (FocusEvent) -> Void
+    private let onLostFocus: (() -> Void)?
     private let logger = Logger(subsystem: "com.fetzerdigital.FocusTrack", category: "tracking")
 
     private struct AppObservers {
@@ -42,7 +43,8 @@ final class FocusMonitor {
         heartbeat: HeartbeatScheduler,
         trackedApps: TrackedAppLookup,
         settings: AppSettingsLookup,
-        onFocusChange: @escaping (FocusEvent) -> Void
+        onFocusChange: @escaping (FocusEvent) -> Void,
+        onLostFocus: (() -> Void)? = nil
     ) {
         self.axBridge = axBridge
         self.workspace = workspace
@@ -50,6 +52,7 @@ final class FocusMonitor {
         self.trackedApps = trackedApps
         self.settings = settings
         self.onFocusChange = onFocusChange
+        self.onLostFocus = onLostFocus
     }
 
     // MARK: - Lifecycle
@@ -89,6 +92,10 @@ final class FocusMonitor {
     func pause() {
         paused = true
         setHasOpenSession(false)
+        // Same reasoning as onLostFocus: pause finalizes the open session
+        // externally, so the dedup memo would otherwise prevent the next
+        // resume+activation from opening a new session for the same window.
+        lastEmitted = nil
     }
     func resume() { paused = false }
 
@@ -100,6 +107,14 @@ final class FocusMonitor {
             return
         }
         let allowed = isAllowlisted(info.bundleId)
+        if !allowed, hasOpenSession {
+            // User actively switched FROM allowlisted TO non-allowlisted.
+            // Close the open session AND clear the dedup memo — otherwise
+            // returning to the same window later would silently dedup
+            // against the just-closed session and never reopen one.
+            onLostFocus?()
+            lastEmitted = nil
+        }
         setHasOpenSession(allowed)
         guard allowed else { return }
         installObservers(for: info)

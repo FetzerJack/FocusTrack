@@ -15,11 +15,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // Pass 4 services
     private var permissions: PermissionsManager?
     private var statusItem: StatusItemController?
-    private var mainWindow: MainWindowController?
-    private var settingsWindow: MainWindowController?
     private var onboarding: OnboardingWindowController?
 
-    // Repos kept around for the onboarding flow (writes via TrackedAppRepository).
+    // Pass 5 services
+    private var mainWindow: MainWindowController?
+    private var settingsWindow: SettingsWindowController?
+    private var retentionService: RetentionService?
+    private var launchAtLogin: LaunchAtLoginService?
+
+    // Repos kept around for the onboarding flow + reset path.
     private var trackedAppRepo: TrackedAppRepository?
 
     private var trustObserver: NSObjectProtocol?
@@ -45,17 +49,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let sessionManager = SessionManager(sessions: sessions, nameExtractor: rulesEngine)
 
         // Reconcile any session left dangling by a prior crash / force-quit.
-        // ended_at is set to the row's existing updated_at — our best
-        // estimate of the last time the app was alive. Done before
-        // monitors start so we never see an "already-open" session.
         do { try sessionManager.closeOrphanSessions() } catch {
             logger.error("closeOrphanSessions failed: \(error.localizedDescription)")
         }
 
         let axBridge = AXBridgeImpl()
-        // Registers the app with TCC if it isn't already — improves the
-        // chance that AX grants made while the app is running become
-        // visible without a relaunch. Suppresses the system prompt.
+        // Registers the app with TCC if it isn't already so a grant made
+        // while running becomes visible without a relaunch.
         _ = axBridge.requestTrust(prompt: false)
         let focusMonitor = FocusMonitor(
             axBridge: axBridge,
@@ -70,6 +70,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     Logger(subsystem: "com.fetzerdigital.FocusTrack", category: "sessions")
                         .error("session handle failed: \(error.localizedDescription)")
                 }
+            },
+            onLostFocus: { [weak sessionManager] in
+                do { try sessionManager?.finalizeOpenSession() } catch {
+                    Logger(subsystem: "com.fetzerdigital.FocusTrack", category: "sessions")
+                        .error("finalize on lost focus failed: \(error.localizedDescription)")
+                }
             }
         )
         let idleMonitor = IdleMonitor(
@@ -80,13 +86,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             sink: sessionManager
         )
         let permissions = PermissionsManager(axBridge: axBridge)
+        let retention = RetentionService(dbQueue: dbQueue, settings: settings)
+        let launchAtLogin = LaunchAtLoginService()
 
         self.sessionManager = sessionManager
         self.focusMonitor = focusMonitor
         self.idleMonitor = idleMonitor
         self.permissions = permissions
+        self.retentionService = retention
+        self.launchAtLogin = launchAtLogin
 
         permissions.start()
+
+        // Run retention once at launch (long-quit users get cleaned up
+        // promptly), then schedule the periodic timer.
+        do { _ = try retention.runOnce() } catch {
+            logger.error("retention runOnce failed: \(error.localizedDescription)")
+        }
+        retention.start()
 
         let popoverVM = PopoverViewModel(
             dbQueue: dbQueue,
@@ -129,6 +146,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         stopKeepaliveTimer()
+        retentionService?.stop()
         idleMonitor?.stop()
         focusMonitor?.stop()
         permissions?.stop()
@@ -175,7 +193,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if permissions.isTrusted {
             startMonitorsIfTrusted()
         } else {
-            // Revocation: stop monitors and close any open session.
             stopKeepaliveTimer()
             focusMonitor?.stop()
             idleMonitor?.stop()
@@ -195,9 +212,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         logger.info("Monitors started")
     }
 
-    /// 30-second timer that bumps `updated_at` on the currently-open session
-    /// so a crash / force-quit leaves a fresh timestamp for the orphan-close
-    /// path on next launch. Worst-case data loss on crash: ~30s.
     private func startKeepaliveTimer() {
         guard keepaliveTimer == nil else { return }
         let timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
@@ -235,28 +249,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - Windows
 
     private func openMainWindow() {
+        guard let permissions = permissions else { return }
         if mainWindow == nil {
-            mainWindow = MainWindowController.makePlaceholder(title: "FocusTrack") { [weak self] in
-                self?.handleRegularWindowWillClose()
-            }
+            mainWindow = MainWindowController.make(
+                dbQueue: DatabaseManager.shared.dbQueue,
+                permissions: permissions,
+                onOpenSettings: { [weak self] in self?.openSettingsWindow() },
+                onWillClose: { [weak self] in self?.handleRegularWindowWillClose() }
+            )
         }
         NSApp.setActivationPolicy(.regular)
         mainWindow?.showAndActivate()
     }
 
     private func openSettingsWindow() {
+        guard let launchAtLogin = launchAtLogin else { return }
         if settingsWindow == nil {
-            settingsWindow = MainWindowController.makePlaceholder(title: "Settings") { [weak self] in
-                self?.handleRegularWindowWillClose()
-            }
+            settingsWindow = SettingsWindowController.make(
+                dbQueue: DatabaseManager.shared.dbQueue,
+                databaseURL: DatabaseManager.defaultDatabaseURL,
+                launchAtLogin: launchAtLogin,
+                onWillClose: { [weak self] in self?.handleRegularWindowWillClose() },
+                onResetAll: { [weak self] in self?.handleResetAll() }
+            )
         }
         NSApp.setActivationPolicy(.regular)
         settingsWindow?.showAndActivate()
     }
 
-    /// `windowWillClose` fires before `isVisible` flips to false, so defer
-    /// the policy check by one runloop tick. Drop to `.accessory` only
-    /// when no regular-policy window is still on screen.
     private func handleRegularWindowWillClose() {
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
@@ -266,5 +286,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 NSApp.setActivationPolicy(.accessory)
             }
         }
+    }
+
+    /// User invoked Settings → Erase All Data. Tear down monitors, force the
+    /// next launch back through onboarding, then quit so the user gets a
+    /// clean process on relaunch (avoids re-seeding state in this process).
+    private func handleResetAll() {
+        stopKeepaliveTimer()
+        focusMonitor?.stop()
+        idleMonitor?.stop()
+        do { try sessionManager?.finalizeOpenSession() } catch { }
+        // Re-run seeder so default settings + builtin rules come back.
+        do {
+            try Seeder.seedIfNeeded(in: DatabaseManager.shared.dbQueue)
+        } catch {
+            logger.error("re-seed after reset failed: \(error.localizedDescription)")
+        }
+        NSApp.terminate(nil)
     }
 }

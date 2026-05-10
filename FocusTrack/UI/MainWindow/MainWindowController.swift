@@ -1,39 +1,48 @@
 import AppKit
 import SwiftUI
+import GRDB
 
-/// Pass 4 placeholder. Pass 5 swaps the body for the real Summary /
-/// Timeline / Unattributed split-view.
 @MainActor
 final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     private static let frameAutosaveName = "FocusTrack.MainWindow"
 
+    private let viewModel: MainWindowViewModel
     private var onWillClose: (() -> Void)?
 
-    /// Convenience that hosts the same placeholder content for the
-    /// "Settings…" menu item; Pass 5 will give Settings its own controller.
-    static func makePlaceholder(title: String, onWillClose: @escaping () -> Void) -> MainWindowController {
+    static func make(
+        dbQueue: DatabaseQueue,
+        permissions: PermissionsManager,
+        onOpenSettings: @escaping () -> Void,
+        onWillClose: @escaping () -> Void
+    ) -> MainWindowController {
+        let viewModel = MainWindowViewModel(dbQueue: dbQueue, permissions: permissions)
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 800, height: 540),
+            contentRect: NSRect(x: 0, y: 0, width: 1200, height: 720),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
         )
-        window.title = title
+        window.title = "FocusTrack"
         window.center()
         window.setFrameAutosaveName(frameAutosaveName)
-        let view = NSHostingView(rootView: PlaceholderView(title: title))
-        window.contentView = view
-        let controller = MainWindowController(window: window)
+        let root = MainContentView(viewModel: viewModel, onOpenSettings: onOpenSettings)
+        window.contentView = NSHostingView(rootView: root)
+        let controller = MainWindowController(window: window, viewModel: viewModel)
         controller.onWillClose = onWillClose
         window.delegate = controller
         return controller
     }
 
+    private init(window: NSWindow, viewModel: MainWindowViewModel) {
+        self.viewModel = viewModel
+        super.init(window: window)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
     func showAndActivate() {
-        // Activate the app FIRST. From a `.accessory` (LSUIElement) baseline,
-        // `makeKeyAndOrderFront` will not bring the window forward unless
-        // the app is already the active application.
         NSApp.activate(ignoringOtherApps: true)
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
@@ -41,23 +50,5 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     nonisolated func windowWillClose(_ notification: Notification) {
         Task { @MainActor in self.onWillClose?() }
-    }
-}
-
-private struct PlaceholderView: View {
-    let title: String
-
-    var body: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "hammer")
-                .font(.system(size: 48))
-                .foregroundColor(.secondary)
-            Text(title)
-                .font(.title2.weight(.semibold))
-            Text("Lands in Pass 5.")
-                .font(.callout)
-                .foregroundColor(.secondary)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

@@ -59,4 +59,40 @@ struct ProjectRepository {
                 .fetchAll(db)
         }
     }
+
+    enum MergeError: Error { case targetMissing }
+
+    /// Reassigns every session pointing at `sourceId` to `targetId`, then
+    /// soft-deletes the source project. Both writes happen inside a single
+    /// transaction so a partial failure cannot leave orphaned sessions.
+    func merge(sourceId: String, into targetId: String) throws {
+        guard sourceId != targetId else { return }
+        let now = Timestamp.now()
+        try dbQueue.write { db in
+            // Sanity: target must exist and be active.
+            let targetExists = try Bool.fetchOne(
+                db,
+                sql: "SELECT 1 FROM projects WHERE id = ? AND deleted_at IS NULL LIMIT 1",
+                arguments: [targetId]
+            ) ?? false
+            guard targetExists else { throw MergeError.targetMissing }
+            try db.execute(
+                sql: """
+                UPDATE sessions
+                SET project_id = ?, updated_at = ?
+                WHERE project_id = ?
+                  AND deleted_at IS NULL
+                """,
+                arguments: [targetId, now, sourceId]
+            )
+            try db.execute(
+                sql: """
+                UPDATE projects
+                SET deleted_at = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                arguments: [now, now, sourceId]
+            )
+        }
+    }
 }

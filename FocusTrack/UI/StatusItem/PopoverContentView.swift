@@ -6,13 +6,13 @@ struct PopoverContentView: View {
     let onOpenSettings: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
             header
             totalLine
             stackedBar
             projectList
             Divider()
-            buttonRow
+            footer
         }
         .padding(16)
         .frame(width: 320)
@@ -21,7 +21,7 @@ struct PopoverContentView: View {
     // MARK: - Header
 
     private var header: some View {
-        HStack {
+        HStack(alignment: .firstTextBaseline) {
             Text("Today")
                 .font(.headline)
             Spacer()
@@ -33,28 +33,40 @@ struct PopoverContentView: View {
     private var statusPill: some View {
         switch viewModel.statusPill {
         case .active:
-            Label("Active", systemImage: "circle.fill")
-                .foregroundColor(.green)
-                .labelStyle(.titleAndIcon)
-                .font(.caption)
+            pill(text: "Active", systemImage: "circle.fill", tint: .green)
         case .idle:
-            Label("Idle", systemImage: "circle")
-                .foregroundColor(.secondary)
-                .labelStyle(.titleAndIcon)
-                .font(.caption)
+            pill(text: "Idle", systemImage: "circle", tint: .secondary)
         case .permissionRequired:
-            Label("Permission Required", systemImage: "exclamationmark.triangle.fill")
-                .foregroundColor(.orange)
-                .labelStyle(.titleAndIcon)
-                .font(.caption)
+            pill(text: "Permission Required",
+                 systemImage: "exclamationmark.triangle.fill",
+                 tint: .orange)
         }
+    }
+
+    private func pill(text: String, systemImage: String, tint: Color) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: systemImage)
+                .imageScale(.small)
+            Text(text)
+                .font(.caption.weight(.medium))
+        }
+        .foregroundStyle(tint)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(Capsule().fill(tint.opacity(0.12)))
     }
 
     // MARK: - Total
 
     private var totalLine: some View {
-        Text("\(DurationFormatter.format(viewModel.totalSeconds)) tracked")
-            .font(.title2.weight(.semibold))
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(DurationFormatter.format(viewModel.totalSeconds))
+                .font(.system(.title2, design: .rounded).weight(.semibold))
+                .monospacedDigit()
+            Text("tracked")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        }
     }
 
     // MARK: - Stacked bar
@@ -69,60 +81,65 @@ struct PopoverContentView: View {
                 }
             }
         }
-        .frame(height: 8)
+        .frame(height: 6)
         .clipShape(Capsule())
-        .opacity(viewModel.rows.isEmpty ? 0.15 : 1)
-        .background(
-            Capsule().fill(Color.secondary.opacity(0.15))
-        )
+        .background(Capsule().fill(.tertiary).opacity(0.4))
     }
 
     // MARK: - List
 
     private var projectList: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 4) {
             if viewModel.rows.isEmpty {
                 Text("No tracked time today.")
                     .font(.callout)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 4)
             } else {
                 ForEach(viewModel.rows) { row in
-                    HStack(alignment: .center, spacing: 8) {
+                    HStack(alignment: .center, spacing: 10) {
                         Circle()
                             .fill(color(for: row))
                             .frame(width: 8, height: 8)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(row.projectName)
                                 .font(.callout)
-                                .foregroundColor(row.colorHex == nil ? .secondary : .primary)
+                                .foregroundStyle(row.colorHex == nil ? .secondary : .primary)
                             if let appName = row.appName {
                                 Text(appName)
                                     .font(.caption2)
-                                    .foregroundColor(.secondary)
+                                    .foregroundStyle(.secondary)
                             }
                         }
                         Spacer()
                         Text(DurationFormatter.format(row.seconds))
                             .font(.callout.monospacedDigit())
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.secondary)
                         Text("\(Int((row.percentage * 100).rounded()))%")
                             .font(.caption.monospacedDigit())
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.tertiary)
                             .frame(width: 36, alignment: .trailing)
                     }
+                    .padding(.vertical, 2)
                 }
             }
         }
     }
 
-    // MARK: - Buttons
+    // MARK: - Footer
 
-    private var buttonRow: some View {
-        HStack {
-            Button("Open Main Window", action: onOpenMainWindow)
-            Spacer()
-            Button("Settings", action: onOpenSettings)
+    private var footer: some View {
+        HStack(spacing: 8) {
+            Button(action: onOpenMainWindow) {
+                Label("Main Window", systemImage: "macwindow")
+                    .frame(maxWidth: .infinity)
+            }
+            Button(action: onOpenSettings) {
+                Label("Settings", systemImage: "gearshape")
+                    .frame(maxWidth: .infinity)
+            }
         }
+        .controlSize(.regular)
         .buttonStyle(.bordered)
     }
 

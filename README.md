@@ -33,9 +33,9 @@ See all versions on the [Releases](https://github.com/FetzerJack/FocusTrack/rele
 
 ## Screenshots
 
-| Popover | Main window | Timeline |
-|---------|-------------|----------|
-| ![Popover](screenshots/popover.png) | ![Summary](screenshots/summary.png) | ![Timeline](screenshots/timeline.png) |
+| Popover | Main window |
+|---------|-------------|
+| ![Popover](screenshots/popover.png) | ![Summary](screenshots/summary.png) |
 
 ## Installation
 

@@ -27,6 +27,15 @@ final class FocusMonitor {
     private var started = false
     private var paused = false
 
+    /// True when the user is currently focused on an allowlisted app.
+    /// `StatusItemController` reads this to decide whether to render the
+    /// "active" icon. Mutated only on the main thread.
+    private(set) var hasOpenSession: Bool = false
+
+    /// Posted (no userInfo) when `hasOpenSession` flips. Coarse-grained on
+    /// purpose — `onFocusChange` is too granular for status-icon updates.
+    static let openSessionStateChanged = Notification.Name("FocusTrack.FocusMonitor.openSessionStateChanged")
+
     init(
         axBridge: AXBridge,
         workspace: WorkspaceNotifier,
@@ -74,15 +83,25 @@ final class FocusMonitor {
         }
         observers.removeAll()
         lastEmitted = nil
+        setHasOpenSession(false)
     }
 
-    func pause() { paused = true }
+    func pause() {
+        paused = true
+        setHasOpenSession(false)
+    }
     func resume() { paused = false }
 
     // MARK: - Workspace events
 
     private func handleAppActivation(_ info: RunningAppInfo) {
-        guard !paused, isAllowlisted(info.bundleId) else { return }
+        guard !paused else {
+            setHasOpenSession(false)
+            return
+        }
+        let allowed = isAllowlisted(info.bundleId)
+        setHasOpenSession(allowed)
+        guard allowed else { return }
         installObservers(for: info)
         emitCurrentFocus(pid: info.pid, bundleId: info.bundleId)
     }
@@ -165,6 +184,12 @@ final class FocusMonitor {
             logger.error("Settings lookup failed: \(error.localizedDescription)")
             return 5
         }
+    }
+
+    private func setHasOpenSession(_ value: Bool) {
+        guard hasOpenSession != value else { return }
+        hasOpenSession = value
+        NotificationCenter.default.post(name: FocusMonitor.openSessionStateChanged, object: self)
     }
 }
 

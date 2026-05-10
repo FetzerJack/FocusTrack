@@ -73,6 +73,44 @@ final class SessionManager: IdleSink {
         }
     }
 
+    /// Bumps `updated_at` on the open session (if any). Called periodically
+    /// while the app is alive so a force-quit / crash leaves a recent
+    /// timestamp we can use to retro-close the orphan on next launch.
+    func touchOpenSession() {
+        let now = Timestamp.now()
+        do {
+            try sessions.dbQueue.write { db in
+                try db.execute(
+                    sql: """
+                    UPDATE sessions
+                    SET updated_at = ?
+                    WHERE ended_at IS NULL AND deleted_at IS NULL
+                    """,
+                    arguments: [now]
+                )
+            }
+        } catch {
+            logger.error("touchOpenSession failed: \(error.localizedDescription)")
+        }
+    }
+
+    /// Closes any session left open by a previous crash / force-quit.
+    /// `ended_at` is set to the row's existing `updated_at` — that's the
+    /// last point in time we know the app was alive interacting with it.
+    /// Idempotent; safe to call on every launch.
+    func closeOrphanSessions() throws {
+        try sessions.dbQueue.write { db in
+            try db.execute(
+                sql: """
+                UPDATE sessions
+                SET ended_at = updated_at
+                WHERE ended_at IS NULL
+                  AND deleted_at IS NULL
+                """
+            )
+        }
+    }
+
     /// Closes any open session at now, flushing any pending idle.
     func finalizeOpenSession() throws {
         let now = Date()

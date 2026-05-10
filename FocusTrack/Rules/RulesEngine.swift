@@ -23,6 +23,27 @@ extension ParseRuleRepository: ParseRuleLookup {}
 
 final class RulesEngine: ProjectNameExtractor {
 
+    /// Captured names that match any of these (case-insensitive) are
+    /// rejected. They're chrome / placeholder titles that editors display
+    /// when no project is open; auto-creating a project for them is just
+    /// noise. Users can still create matching projects manually.
+    static let ignoredProjectNames: Set<String> = [
+        "visual studio code",
+        "code",
+        "welcome",
+        "extension",
+        "extensions",
+        "settings",
+        "preferences",
+        "release notes",
+        "marketplace",
+        "open folder",
+        "no folder opened",
+        "untitled",
+        "new tab",
+        "new window",
+    ]
+
     private let parseRules: ParseRuleLookup
     private let fallback: FallbackParser
     private let logger = Logger(subsystem: "com.fetzerdigital.FocusTrack", category: "rules")
@@ -45,11 +66,18 @@ final class RulesEngine: ProjectNameExtractor {
         }
 
         for rule in rules {
-            if let name = applyRule(rule, to: trimmed) {
+            if let name = applyRule(rule, to: trimmed), !isIgnored(name) {
                 return name
             }
         }
-        return fallback.parse(trimmed)
+        if let fallback = fallback.parse(trimmed), !isIgnored(fallback) {
+            return fallback
+        }
+        return nil
+    }
+
+    private func isIgnored(_ name: String) -> Bool {
+        Self.ignoredProjectNames.contains(name.lowercased())
     }
 
     // MARK: -

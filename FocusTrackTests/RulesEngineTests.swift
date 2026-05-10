@@ -34,20 +34,43 @@ final class RulesEngineTests: XCTestCase {
     // MARK: - Real-title fixtures (the part that matters)
 
     func testXcodeRealTitle() {
-        // Xcode 14+ title: "FILE — PROJECT".
+        // Xcode 14+ title: "PROJECT — FILE" (project first).
         XCTAssertEqual(
-            engine.extractName(bundleId: "com.apple.dt.Xcode", title: "ContentView.swift — FocusTrack"),
+            engine.extractName(bundleId: "com.apple.dt.Xcode", title: "FocusTrack — ContentView.swift"),
             "FocusTrack"
         )
         XCTAssertEqual(
-            engine.extractName(bundleId: "com.apple.dt.Xcode", title: "AppDelegate.swift — FocusTrack"),
+            engine.extractName(bundleId: "com.apple.dt.Xcode", title: "FocusTrack — RetentionService.swift"),
+            "FocusTrack"
+        )
+    }
+
+    func testXcodeStandaloneProject() {
+        // When no file is open Xcode shows just the project name.
+        XCTAssertEqual(
+            engine.extractName(bundleId: "com.apple.dt.Xcode", title: "FocusTrack"),
             "FocusTrack"
         )
     }
 
     func testVSCodeRealTitle() {
-        // Format: "FILE — PROJECT — Visual Studio Code", optionally prefixed
-        // with "● " when the file is modified.
+        // Modern VS Code on macOS Sonoma+ dropped the "— Visual Studio Code"
+        // suffix. Format is "FILE — FOLDER" with optional "● " modified marker.
+        XCTAssertEqual(
+            engine.extractName(
+                bundleId: "com.microsoft.VSCode",
+                title: "FocusEvent.swift — FocusTrack"
+            ),
+            "FocusTrack"
+        )
+        XCTAssertEqual(
+            engine.extractName(
+                bundleId: "com.microsoft.VSCode",
+                title: "● IdleScheduler.swift — FocusTrack"
+            ),
+            "FocusTrack"
+        )
+        // Older macOS variants with the suffix still match.
         XCTAssertEqual(
             engine.extractName(
                 bundleId: "com.microsoft.VSCode",
@@ -55,12 +78,51 @@ final class RulesEngineTests: XCTestCase {
             ),
             "my-extension"
         )
+    }
+
+    func testVSCodeStandaloneFolder() {
+        XCTAssertEqual(
+            engine.extractName(bundleId: "com.microsoft.VSCode", title: "FocusTrack"),
+            "FocusTrack"
+        )
+        XCTAssertEqual(
+            engine.extractName(bundleId: "com.microsoft.VSCode", title: "● FocusTrack"),
+            "FocusTrack"
+        )
+    }
+
+    func testHyphenInFilenameIsNotTreatedAsSeparator() {
+        // Real bug: "next-env.d.ts — PremiumDoc-V2" was splitting on the
+        // hyphen inside "next-env" and capturing the wrong project name.
+        // Whitespace-padded separators in the rule fix this.
         XCTAssertEqual(
             engine.extractName(
                 bundleId: "com.microsoft.VSCode",
-                title: "● extension.ts — my-extension — Visual Studio Code"
+                title: "next-env.d.ts — PremiumDoc-V2"
             ),
-            "my-extension"
+            "PremiumDoc-V2"
+        )
+        XCTAssertEqual(
+            engine.extractName(
+                bundleId: "com.apple.dt.Xcode",
+                title: "FocusTrack-Beta — main.swift"
+            ),
+            "FocusTrack-Beta"
+        )
+    }
+
+    func testStandaloneVisualStudioCodeIsIgnored() {
+        // Editor chrome (welcome screen, settings tab) shows a literal
+        // "Visual Studio Code" title with no project context. We must
+        // not auto-create a project for that.
+        XCTAssertNil(
+            engine.extractName(bundleId: "com.microsoft.VSCode", title: "Visual Studio Code")
+        )
+        XCTAssertNil(
+            engine.extractName(bundleId: "com.microsoft.VSCode", title: "Welcome")
+        )
+        XCTAssertNil(
+            engine.extractName(bundleId: "com.microsoft.VSCode", title: "Settings")
         )
     }
 

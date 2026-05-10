@@ -76,3 +76,7 @@ fastlane/test_output
 
 # macOS
 .DS_Store
+
+# Internal release notes — not shipped with the open-source repo
+SHIPPING.md
+build/

@@ -5,6 +5,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let logger = Logger(subsystem: "com.fetzerdigital.FocusTrack", category: "AppDelegate")
 
     private var focusMonitor: FocusMonitor?
+    private var idleMonitor: IdleMonitor?
     private var sessionManager: SessionManager?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -19,10 +20,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let trackedApps = TrackedAppRepository(dbQueue)
         let sessions = SessionRepository(dbQueue)
+        let parseRules = ParseRuleRepository(dbQueue)
         let settings = AppSettingsRepository(dbQueue)
 
+        let rulesEngine = RulesEngine(parseRules: parseRules)
+        let sessionManager = SessionManager(sessions: sessions, nameExtractor: rulesEngine)
+
         let axBridge = AXBridgeImpl()
-        let sessionManager = SessionManager(sessions: sessions)
         let focusMonitor = FocusMonitor(
             axBridge: axBridge,
             workspace: NSWorkspaceNotifier(),
@@ -38,18 +42,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
         )
+        let idleMonitor = IdleMonitor(
+            idleSource: CGEventIdleSource(),
+            scheduler: DispatchIdleScheduler(),
+            sleepNotifier: NSWorkspaceSleepNotifier(),
+            settings: settings,
+            sink: sessionManager
+        )
+
         self.sessionManager = sessionManager
         self.focusMonitor = focusMonitor
+        self.idleMonitor = idleMonitor
 
         if axBridge.isProcessTrusted() {
             focusMonitor.start()
-            logger.info("Focus tracking started")
+            idleMonitor.start()
+            logger.info("Focus + idle tracking started")
         } else {
-            logger.warning("AX permission not granted; focus tracking disabled (Pass 4 will handle prompting)")
+            logger.warning("AX permission not granted; tracking disabled (Pass 4 will handle prompting)")
         }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        idleMonitor?.stop()
         focusMonitor?.stop()
         do { try sessionManager?.finalizeOpenSession() } catch {
             logger.error("finalize open session failed: \(error.localizedDescription)")

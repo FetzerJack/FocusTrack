@@ -1,4 +1,76 @@
 import Foundation
+import os
 
-// MARK: - Pass 2
-// (bundle_id, window_title) → project name resolution. Spec §5.4.
+/// Pure project-name extractor. No DB writes — `SessionManager` performs
+/// the project upsert inside its own write transaction so name resolution
+/// and the session insert stay atomic.
+///
+/// Algorithm (spec §5.4):
+/// 1. Active rules for the bundle id, ordered by priority asc.
+/// 2. First rule whose regex matches and whose chosen capture group is
+///    non-empty wins.
+/// 3. Fall back to `FallbackParser` if no rule matched.
+/// 4. Return nil → session is unattributed.
+protocol ProjectNameExtractor {
+    func extractName(bundleId: String, title: String) -> String?
+}
+
+protocol ParseRuleLookup {
+    func findActiveForBundleId(_ bundleId: String) throws -> [ParseRule]
+}
+
+extension ParseRuleRepository: ParseRuleLookup {}
+
+final class RulesEngine: ProjectNameExtractor {
+
+    private let parseRules: ParseRuleLookup
+    private let fallback: FallbackParser
+    private let logger = Logger(subsystem: "com.fetzerdigital.FocusTrack", category: "rules")
+
+    init(parseRules: ParseRuleLookup, fallback: FallbackParser = FallbackParser()) {
+        self.parseRules = parseRules
+        self.fallback = fallback
+    }
+
+    func extractName(bundleId: String, title: String) -> String? {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        let rules: [ParseRule]
+        do {
+            rules = try parseRules.findActiveForBundleId(bundleId)
+        } catch {
+            logger.error("rule lookup failed: \(error.localizedDescription)")
+            return nil
+        }
+
+        for rule in rules {
+            if let name = applyRule(rule, to: trimmed) {
+                return name
+            }
+        }
+        return fallback.parse(trimmed)
+    }
+
+    // MARK: -
+
+    private func applyRule(_ rule: ParseRule, to title: String) -> String? {
+        guard let regex = try? NSRegularExpression(pattern: rule.titleRegex) else {
+            logger.warning("invalid regex on rule \(rule.id, privacy: .public)")
+            return nil
+        }
+        let nsTitle = title as NSString
+        let range = NSRange(location: 0, length: nsTitle.length)
+        guard let match = regex.firstMatch(in: title, options: [], range: range) else {
+            return nil
+        }
+        let groupIndex = rule.projectCaptureGroup
+        guard groupIndex >= 0, groupIndex < match.numberOfRanges else { return nil }
+        let captureRange = match.range(at: groupIndex)
+        guard captureRange.location != NSNotFound else { return nil }
+        let captured = nsTitle
+            .substring(with: captureRange)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return captured.isEmpty ? nil : captured
+    }
+}
